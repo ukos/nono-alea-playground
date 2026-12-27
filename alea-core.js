@@ -63,7 +63,7 @@ const CARTRIDGE = {
   density_form_shift:0.25,
   harmony_from_color:{ tension_to_suspended:0.6, modal_scales:["dorian","minor","mixolydian","lydian"] },
   track_base:{ drum:0.80, bass:0.85, chord:0.70, lead:0.60, pad:0.75, fx:0.40 },
-  dsp_from_grit:{ saturation:0.8, wavefolder:0.35, chorus:0.5, delay:0.55, phaser:0.3, distortion:0.25, bitcrusher:0.15 },
+  dsp_from_grit:{ saturation:0.8, wavefolder:0.35, chorus:0.5, delay:0.55, phaser:0.3, distortion:0.25, bitcrusher:0.15, flanger:0.2 },
   voice:{ base_max:{ mute:0, whisper:2, chant:3, call:3 }, safety_clamp_max:1,
           safety_when:{ density_over:0.8, grit_over:0.8, trigger_prob_over:0.5 },
           type_probs:{ breath:0.45, vowel:0.30, call:0.10, radio:0.15 } }
