@@ -59,7 +59,7 @@
     <button id="btnNew">はじめから</button>
     <button id="btnContinue" class="secondary" style="display:none">つづきから</button>
   </div>
-  <p class="ver">ALEA prototype v0.1.1 / Step 1–3</p>
+  <p class="ver">ALEA prototype v0.1.2 / Step 1–3</p>
 </div>
 
 <div id="mainScreen">
@@ -123,7 +123,7 @@ $("btnContinue").addEventListener("click", ()=>{ ensureAudio(); startSession(loa
 $("btnBackTitle").addEventListener("click", ()=>{ stopPlayback(); $("mainScreen").style.display="none"; $("titleScreen").style.display=""; refreshTitle(); });
 
 function startSession(saved){
-  $("titleScreen").style.display="none"; $("mainScreen").style.display="";
+  $("titleScreen").style.display="none"; $("mainScreen").style.display="block";
   if(saved){ state.genre=saved.genre_id; state.seed=saved.seed; state.slots=saved.slots; state.applied=saved; state.prevSlots=saved.slots; state.prevMeta=saved.meta; }
   else { state.seed = Math.floor(Math.random()*9000000)+1; state.slots = A.rollSlots(A.mulberry32(state.seed), state.genre); state.applied=null; state.prevSlots=null; state.prevMeta=null; }
   regenerate(); renderAll();
