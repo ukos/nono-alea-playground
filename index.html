@@ -39,7 +39,8 @@
   .row button.play{background:#2f855a}
   .row button:disabled{opacity:.45}
   .seedrow{display:flex;gap:8px;margin-top:10px}
-  .seedrow input{flex:1;background:#1a1d24;border:1px solid #3a3f4d;border-radius:10px;color:#e8eaf0;padding:0 12px;height:44px;font-size:15px}
+  #statusMsg{min-height:1.6em;margin-top:10px;font-size:13px;line-height:1.6;color:#68d391}
+  .seedrow input{flex:1;min-width:0;background:#1a1d24;border:1px solid #3a3f4d;border-radius:10px;color:#e8eaf0;padding:0 12px;height:44px;font-size:15px}
   .seedrow button{height:44px;padding:0 16px;background:#23262e;color:#e8eaf0;border:1px solid #3a3f4d;font-weight:700}
   #nowPlaying{background:#1a1d24;border:1px solid #2c303c;border-radius:12px;padding:12px;font-size:13px;line-height:1.7;white-space:pre-wrap;word-break:break-all}
   #voiceLog{font-size:12px;color:#c9a86a;line-height:1.7}
@@ -59,7 +60,7 @@
     <button id="btnNew">はじめから</button>
     <button id="btnContinue" class="secondary" style="display:none">つづきから</button>
   </div>
-  <p class="ver">ALEA prototype v0.1.2 / Step 1–3</p>
+  <p class="ver">ALEA prototype v0.1.3 / Step 1–3</p>
 </div>
 
 <div id="mainScreen">
@@ -73,10 +74,14 @@
     <button id="btnApply" class="ghost">APPLY（採用）</button>
     <button id="btnUndo" class="ghost" disabled>UNDO</button>
   </div>
+  <h2>曲コード（この文字列で同じ曲に戻せます）</h2>
   <div class="seedrow">
-    <input id="seedInput" inputmode="numeric" placeholder="シード">
-    <button id="btnSeedLoad">シード復元</button>
+    <input id="seedInput" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="曲コード、またはシードの数値">
+    <button id="btnCodeCopy">コピー</button>
+    <button id="btnSeedLoad">復元</button>
   </div>
+
+  <p id="statusMsg" role="status"></p>
 
   <h2>再生</h2>
   <div class="row">
@@ -103,11 +108,28 @@
 const A = window.ALEA;
 const $ = id => document.getElementById(id);
 const SAVE_KEY = "alea_save_v1";
-let state = { genre:"SYNTHWAVE", seed:1, slots:null, prevSlots:null, prevMeta:null, applied:null, timeline:null, response:null };
+/* song = { seed, genre_id, slots, delta, prevProgs } : see alea-core.js. history = older adopted songs (for UNDO) */
+let state = { song:null, applied:null, history:[], request:null, response:null, timeline:null };
+const HISTORY_MAX = 20;
+const clone = x => JSON.parse(JSON.stringify(x));
+const randomSeed = () => Math.floor(Math.random()*9000000)+1;
 
 /* ---------- save ---------- */
-function loadSave(){ try{ return JSON.parse(localStorage.getItem(SAVE_KEY)); }catch(e){ return null; } }
-function writeSave(){ if(state.applied) localStorage.setItem(SAVE_KEY, JSON.stringify(state.applied)); }
+function loadSave(){
+  try{
+    const v = JSON.parse(localStorage.getItem(SAVE_KEY));
+    if(!v || !A.GENRES[v.genre_id] || !v.slots) return null;
+    if(!v.delta){ v.delta = A.deltaFromPrev(v.slots, null); v.prevProgs = null; } /* save made by v0.1.2 or older */
+    return v;
+  }catch(e){ return null; }
+}
+function writeSave(){
+  try{
+    if(state.applied) localStorage.setItem(SAVE_KEY, JSON.stringify({ ...state.applied, history:state.history }));
+    else localStorage.removeItem(SAVE_KEY);
+    return true;
+  }catch(e){ return false; }
+}
 function refreshTitle(){ $("btnContinue").style.display = loadSave() ? "" : "none"; }
 
 /* ---------- title (standard v1.1: dialog x3 confirm) ---------- */
@@ -124,22 +146,24 @@ $("btnBackTitle").addEventListener("click", ()=>{ stopPlayback(); $("mainScreen"
 
 function startSession(saved){
   $("titleScreen").style.display="none"; $("mainScreen").style.display="block";
-  if(saved){ state.genre=saved.genre_id; state.seed=saved.seed; state.slots=saved.slots; state.applied=saved; state.prevSlots=saved.slots; state.prevMeta=saved.meta; }
-  else { state.seed = Math.floor(Math.random()*9000000)+1; state.slots = A.rollSlots(A.mulberry32(state.seed), state.genre); state.applied=null; state.prevSlots=null; state.prevMeta=null; }
+  if(saved){
+    const { history, ...song } = saved;
+    state.applied = song; state.history = Array.isArray(history) ? history : [];
+    state.song = clone(song);
+  } else {
+    state.applied = null; state.history = [];
+    rollSong(randomSeed(), "SYNTHWAVE");
+  }
+  setStatus("");
   regenerate(); renderAll();
 }
 
 /* ---------- generation ---------- */
-function regenerate(){
-  const req = { schema_version:"0.1", seed:state.seed, cartridge_id:"default_balanced_v1", genre_id:state.genre,
-    slots:state.slots, delta_from_prev:A.deltaFromPrev(state.slots, state.prevSlots) };
-  state.request = req;
-  state.response = A.infer(req);
-  state.timeline = A.buildTimeline(req, state.response, state.prevMeta);
-  state.request.delta_from_prev = req.delta_from_prev;
-}
+function rollSong(seed, genreId){ state.song = A.newSong(seed, genreId, A.rollSlots(A.mulberry32(seed), genreId), state.applied); }
+function regenerate(){ Object.assign(state, A.makeSong(state.song)); }
+function setStatus(msg){ $("statusMsg").textContent = msg; }
 function slotDisplay(){
-  const s = state.slots;
+  const s = state.song.slots;
   return [
     ["pulse","PULSE", `${s.pulse.bpm_resolved} BPM`, `norm ${s.pulse.norm}`],
     ["color","COLOR", A.SCALES.find(x=>x.id===s.color.scale_id).label, `tension ${s.color.tension}`],
@@ -150,13 +174,13 @@ function slotDisplay(){
   ];
 }
 function renderAll(){
-  $("genres").innerHTML = Object.keys(A.GENRES).map(g=>`<button data-g="${g}" class="${g===state.genre?"on":""}">${A.GENRES[g].label}</button>`).join("");
-  document.querySelectorAll("#genres button").forEach(b=>b.addEventListener("click",()=>{ state.genre=b.dataset.g; state.slots=A.rollSlots(A.mulberry32(state.seed), state.genre); regenerate(); renderAll(); sfx(660); }));
+  $("genres").innerHTML = Object.keys(A.GENRES).map(g=>`<button data-g="${g}" class="${g===state.song.genre_id?"on":""}">${A.GENRES[g].label}</button>`).join("");
+  document.querySelectorAll("#genres button").forEach(b=>b.addEventListener("click",()=>{ rollSong(state.song.seed, b.dataset.g); regenerate(); setStatus(""); renderAll(); sfx(660); }));
   $("slots").innerHTML = slotDisplay().map(([key,name,val,sub])=>`
     <div class="slot"><div class="name">${name}</div><div class="val">${val}<div class="sub">${sub}</div></div>
-    <button class="lock ${state.slots[key].locked?"on":""}" data-k="${key}">${state.slots[key].locked?"🔒 ロック中":"🔓 ロック"}</button></div>`).join("");
-  document.querySelectorAll(".lock").forEach(b=>b.addEventListener("click",()=>{ const k=b.dataset.k; state.slots[k].locked=!state.slots[k].locked; renderAll(); sfx(520); }));
-  $("seedInput").value = state.seed;
+    <button class="lock ${state.song.slots[key].locked?"on":""}" data-k="${key}">${state.song.slots[key].locked?"🔒 ロック中":"🔓 ロック"}</button></div>`).join("");
+  document.querySelectorAll(".lock").forEach(b=>b.addEventListener("click",()=>{ const k=b.dataset.k; state.song.slots[k].locked=!state.song.slots[k].locked; renderAll(); sfx(520); }));
+  $("seedInput").value = A.encodeSong(state.song);
   const tl = state.timeline;
   const keyName = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"][tl.keyPc];
   $("nowPlaying").textContent =
@@ -164,30 +188,52 @@ function renderAll(){
     tl.sections.map((sec,i)=>`${sec.type}（${sec.bars}小節）: ${sec.progName}［${sec.chords.map(c=>c.symbol).join("–")}］ motif=${tl.motifBySection[i]}`).join("\n") +
     `\nTimeline hash: ${tl.hash}`;
   $("voiceLog").textContent = tl.voiceEvents.length ? tl.voiceEvents.map(ev=>`${ev.position} / ${ev.section} ${ev.bar+1}小節目 / ${ev.type}「${ev.syllable}」`).join("\n") : "発火なし（Mute、または抽選で発火しませんでした）";
-  $("btnCompare").disabled = !state.applied;
+  $("btnCompare").disabled = !state.applied; $("btnUndo").disabled = !state.applied;
   $("jsonView").textContent = "InferenceRequest:\n" + JSON.stringify(state.request,null,2) + "\n\nInferenceResponse:\n" + JSON.stringify(state.response,null,2);
   runSelfTests();
 }
 $("btnReroll").addEventListener("click", ()=>{
-  state.seed = Math.floor(Math.random()*9000000)+1;
-  state.slots = A.rerollSlots(A.mulberry32(state.seed), state.genre, state.slots);
-  regenerate(); renderAll(); sfx(740);
+  const seed = randomSeed();
+  state.song = A.newSong(seed, state.song.genre_id, A.rerollSlots(A.mulberry32(seed), state.song.genre_id, clone(state.song.slots)), state.applied);
+  regenerate(); setStatus(""); renderAll(); sfx(740);
 });
 $("btnSeedLoad").addEventListener("click", ()=>{
-  const v = parseInt($("seedInput").value,10);
-  if(!Number.isFinite(v)){ alert("シードは数値で入力してください。"); return; }
-  state.seed = v; state.slots = A.rollSlots(A.mulberry32(state.seed), state.genre); regenerate(); renderAll();
+  const text = $("seedInput").value.trim();
+  if(/^\d+$/.test(text) && Number(text) <= 4294967295){
+    /* plain seed: always the same song for the same genre, so no adopted-song delta */
+    const seed = Number(text), g = state.song.genre_id;
+    state.song = A.newSong(seed, g, A.rollSlots(A.mulberry32(seed), g), null);
+    setStatus(`シード ${seed} から ${A.GENRES[g].label} の曲を作りました（ロックは外れます）。`);
+  } else {
+    const song = A.decodeSong(text);
+    if(!song){ alert("曲コードを読み取れませんでした。「A1_」で始まる文字列を最後まで入れるか、シードの数値を入れてください。"); return; }
+    state.song = song; setStatus("曲コードから曲を復元しました（ロックは外れます）。");
+  }
+  regenerate(); renderAll();
+});
+$("btnCodeCopy").addEventListener("click", async ()=>{
+  const input = $("seedInput"); input.value = A.encodeSong(state.song);
+  let ok = false;
+  try{ await navigator.clipboard.writeText(input.value); ok = true; }
+  catch(e){ input.focus(); input.setSelectionRange(0, input.value.length); try{ ok = document.execCommand("copy"); }catch(e2){} }
+  setStatus(ok ? "曲コードをコピーしました。" : "コピーできませんでした。欄の文字を長押ししてコピーしてください。");
 });
 $("btnApply").addEventListener("click", ()=>{
-  state.applied = { seed:state.seed, genre_id:state.genre, slots:JSON.parse(JSON.stringify(state.slots)), meta:state.timeline.progBySection, hash:state.timeline.hash };
-  state.prevSlots = JSON.parse(JSON.stringify(state.slots)); state.prevMeta = state.timeline.progBySection;
-  writeSave(); $("btnUndo").disabled=false; $("btnCompare").disabled=false; refreshTitle(); sfx(880);
-  $("nowPlaying").textContent += "\n\n✔ APPLY しました（シードと採用曲を保存しました）。";
+  if(state.applied && A.encodeSong(state.applied) === A.encodeSong(state.song)){ setStatus("この曲はすでに採用しています。"); return; }
+  if(state.applied){ state.history.push(state.applied); if(state.history.length > HISTORY_MAX) state.history.shift(); }
+  state.applied = { ...clone(state.song), meta:state.timeline.progBySection, hash:state.timeline.hash };
+  const saved = writeSave(); refreshTitle();
+  setStatus(saved ? "✔ この曲を採用し、保存しました。" : "この曲を採用しましたが、ブラウザに保存できませんでした。");
+  renderAll(); sfx(880);
 });
 $("btnUndo").addEventListener("click", ()=>{
   if(!state.applied) return;
-  state.seed = state.applied.seed; state.genre = state.applied.genre_id; state.slots = JSON.parse(JSON.stringify(state.applied.slots));
-  regenerate(); renderAll(); sfx(440);
+  const undone = state.applied, wasShown = A.encodeSong(undone) === A.encodeSong(state.song);
+  state.applied = state.history.pop() || null;
+  writeSave(); refreshTitle();
+  if(state.applied && wasShown){ stopPlayback(); state.song = clone(state.applied); regenerate(); setStatus("直前の採用を取り消し、1つ前の採用曲に戻しました。"); }
+  else setStatus(state.applied ? "直前の採用を取り消しました。採用曲は1つ前の曲に戻っています。" : "採用を取り消しました。採用曲はなくなりました（表示中の曲はそのまま残ります）。");
+  renderAll(); sfx(440);
 });
 
 /* ---------- self tests (same assertions as test-core.mjs) ---------- */
@@ -196,7 +242,7 @@ function runSelfTests(){
   const tl = state.timeline, res = state.response;
   t("VOICEは境界位置のみ", tl.voiceEvents.every(ev=>res.voice_policy.allowed_positions.includes(ev.position)));
   t(`VOICE回数 ${tl.voiceEvents.length} ≤ 上限 ${res.voice_policy.max_triggers_per_song}`, tl.voiceEvents.length <= res.voice_policy.max_triggers_per_song);
-  if(state.slots.voice.mode==="mute") t("Mute時はVOICE 0回", tl.voiceEvents.length===0);
+  if(state.song.slots.voice.mode==="mute") t("Mute時はVOICE 0回", tl.voiceEvents.length===0);
   t("小節数の合計がフォームと一致", tl.sections.reduce((a,s)=>a+s.bars,0)===tl.totalBars);
   t("進行プールはCHORD FLOW鉄板12進行", A.PROGRESSIONS.length===12);
   $("testView").innerHTML = lines.map(l=>`<span class="${l.startsWith("✔")?"testok":"testng"}">${l}</span>`).join("\n");
@@ -276,12 +322,12 @@ function playTimeline(tl, res, slots){
   }, 90);
 }
 function stopPlayback(){ if(timer){ clearInterval(timer); timer=null; } playState=null; $("btnPlay").disabled=false; $("btnStop").disabled=true; }
-$("btnPlay").addEventListener("click", ()=>{ playTimeline(state.timeline, state.response, state.slots); });
+$("btnPlay").addEventListener("click", ()=>{ playTimeline(state.timeline, state.response, state.song.slots); });
 $("btnStop").addEventListener("click", stopPlayback);
 $("btnCompare").addEventListener("click", ()=>{
   if(!state.applied) return;
-  const req = { schema_version:"0.1", seed:state.applied.seed, cartridge_id:"default_balanced_v1", genre_id:state.applied.genre_id, slots:state.applied.slots, delta_from_prev:A.deltaFromPrev(state.applied.slots, null) };
-  playTimeline(A.buildTimeline(req, A.infer(req), null), A.infer(req), state.applied.slots);
+  const { timeline, response } = A.makeSong(state.applied);
+  playTimeline(timeline, response, state.applied.slots);
 });
 refreshTitle();
 </script>

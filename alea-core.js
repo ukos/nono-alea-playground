@@ -65,6 +65,7 @@ const CARTRIDGE = {
   track_base:{ drum:0.80, bass:0.85, chord:0.70, lead:0.60, pad:0.75, fx:0.40 },
   dsp_from_grit:{ saturation:0.8, wavefolder:0.35, chorus:0.5, delay:0.55, phaser:0.3, distortion:0.25, bitcrusher:0.15 },
   voice:{ base_max:{ mute:0, whisper:2, chant:3, call:3 }, safety_clamp_max:1,
+          safety_when:{ density_over:0.8, grit_over:0.8, trigger_prob_over:0.5 },
           type_probs:{ breath:0.45, vowel:0.30, call:0.10, radio:0.15 } }
 };
 
@@ -81,7 +82,7 @@ function rollSlots(rng, genreId, prevSlots){
   const scale = SCALES[Math.floor(rng()*SCALES.length)];
   const voice = weightedPick(rng, VOICE_MODES, v => v.weight);
   return {
-    pulse:  { norm:(bpm-g.bpm[0])/(g.bpm[1]-g.bpm[0]), bpm_resolved:bpm, locked:false },
+    pulse:  { norm:pulseNorm(bpm, g), bpm_resolved:bpm, locked:false },
     color:  { scale_id:scale.id, tension:round3(rng()), locked:false },
     density:{ value:round3(rng()), locked:false },
     motion: { style:MOTION_STYLES[Math.floor(rng()*MOTION_STYLES.length)], amount:round3(rng()), locked:false },
@@ -95,6 +96,7 @@ function rerollSlots(rng, genreId, current){
   for(const k of Object.keys(current)) out[k] = current[k].locked ? current[k] : fresh[k];
   return out;
 }
+function pulseNorm(bpm, g){ return round3((bpm-g.bpm[0])/(g.bpm[1]-g.bpm[0])); }
 function round3(x){ return Math.round(x*1000)/1000; }
 function deltaFromPrev(slots, prev){
   if(!prev) return { pulse:0, tension:0, density:0, motion:0, grit:0, voice:0 };
@@ -138,7 +140,8 @@ function infer(req){
   for(const k in c.dsp_from_grit) dsp_blend[k] = round3(clamp01(s.grit.value * c.dsp_from_grit[k]));
   /* VOICE policy + safety clamp (spec §3/§5) */
   let maxT = c.voice.base_max[s.voice.mode] ?? 0;
-  if(s.density.value > 0.8 && s.grit.value > 0.8 && s.voice.trigger_prob > 0.7) maxT = Math.min(maxT, c.voice.safety_clamp_max);
+  const sw = c.voice.safety_when;
+  if(s.density.value > sw.density_over && s.grit.value > sw.grit_over && s.voice.trigger_prob > sw.trigger_prob_over) maxT = Math.min(maxT, c.voice.safety_clamp_max);
   const enabled = s.voice.mode !== "mute" && s.voice.trigger_prob > 0;
   return {
     schema_version:"0.1",
@@ -194,13 +197,11 @@ function buildTimeline(req, res, prevMeta){
   const tagWeight = t => t==="stable" ? res.harmony_weights.diatonic_stable : t==="modal" ? res.harmony_weights.modal_interchange : res.harmony_weights.suspended_tension;
   const sections = []; let bar = 0; const usedProgs = [];
   for(const [type, bars] of sectionsDef){
-    let prog = weightedPick(rng, PROGRESSIONS, p => {
-      const tw = Math.max(...p.tags.map(tagWeight)) + 0.15;
-      return tw * (g.progBias[p.id] || 1);
-    });
+    const progWeight = p => (Math.max(...p.tags.map(tagWeight)) + 0.15) * (g.progBias[p.id] || 1);
+    let prog = weightedPick(rng, PROGRESSIONS, progWeight);
     if(faceShift && prevMeta && prevMeta.progBySection && prevMeta.progBySection[type] === prog.id){
       const alt = PROGRESSIONS.filter(p=>p.id!==prog.id);
-      prog = alt[Math.floor(rng()*alt.length)];
+      prog = weightedPick(rng, alt, progWeight);
     }
     usedProgs.push(prog.id);
     const chords = transposeProg(prog, keyPc);
@@ -239,6 +240,73 @@ function buildTimeline(req, res, prevMeta){
   return timeline;
 }
 
-const ALEA = { mulberry32, GENRES, SCALES, PROGRESSIONS, CARTRIDGE, VOICE_MODES, rollSlots, rerollSlots, deltaFromPrev, infer, buildTimeline, hashStr };
+/* ---------- song = everything needed to rebuild one exact piece ----------
+   { seed, genre_id, slots, delta, prevProgs }
+   delta / prevProgs are frozen when the song is rolled. Restoring must reuse them;
+   recomputing them against the current adopted song would change the result. */
+function newSong(seed, genreId, slots, adopted){
+  return {
+    seed, genre_id:genreId, slots,
+    delta:deltaFromPrev(slots, adopted ? adopted.slots : null),
+    prevProgs:adopted ? { ...adopted.meta } : null
+  };
+}
+function makeSong(song){
+  const request = { schema_version:"0.1", seed:song.seed, cartridge_id:CARTRIDGE.cartridge_id, genre_id:song.genre_id,
+    slots:song.slots, delta_from_prev:song.delta || deltaFromPrev(song.slots, null) };
+  const response = infer(request);
+  const timeline = buildTimeline(request, response, song.prevProgs ? { progBySection:song.prevProgs } : null);
+  return { request, response, timeline };
+}
+
+/* ---------- song code: a text form of `song` (locks excluded) ----------
+   A1_<genre.seed.bpm.scale.tension.density.motion.amount.grit.voice>[_<delta x6>_<prev progressions x6>]
+   base36 numbers. Indexes point into the tables above: only append to those tables, never reorder. */
+const DELTA_KEYS = ["pulse","tension","density","motion","grit","voice"];
+const SECTION_KEYS = ["intro","verse","pre_chorus","chorus","bridge","outro"];
+function encodeSong(song){
+  const s = song.slots, m = x => Math.round(x*1000);
+  const b36 = list => list.map(n=>n.toString(36)).join(".");
+  let code = "A1_" + b36([ Object.keys(GENRES).indexOf(song.genre_id), song.seed, s.pulse.bpm_resolved,
+    SCALES.findIndex(x=>x.id===s.color.scale_id), m(s.color.tension), m(s.density.value),
+    MOTION_STYLES.indexOf(s.motion.style), m(s.motion.amount), m(s.grit.value), VOICE_MODES.findIndex(x=>x.id===s.voice.mode) ]);
+  if(song.prevProgs){
+    code += "_" + b36(DELTA_KEYS.map(k=>m(song.delta[k])));
+    code += "_" + b36(SECTION_KEYS.map(k=>PROGRESSIONS.findIndex(p=>p.id===song.prevProgs[k]) + 1));
+  }
+  return code;
+}
+function decodeSong(text){
+  const parts = String(text).trim().split("_");
+  if(parts[0] !== "A1" || (parts.length !== 2 && parts.length !== 4)) return null;
+  const nums = (str, count) => {
+    const list = str.split(".");
+    return list.length === count && list.every(x=>/^-?[0-9a-z]+$/.test(x)) ? list.map(x=>parseInt(x,36)) : null;
+  };
+  const a = nums(parts[1], 10); if(!a) return null;
+  const genreId = Object.keys(GENRES)[a[0]], scale = SCALES[a[3]], style = MOTION_STYLES[a[6]], voice = VOICE_MODES[a[9]];
+  if(!genreId || !scale || !style || !voice || a[1] < 0) return null;
+  const g = GENRES[genreId];
+  if(a[2] < g.bpm[0] || a[2] > g.bpm[1]) return null;
+  if([a[4],a[5],a[7],a[8]].some(x=>x < 0 || x > 1000)) return null;
+  const song = { seed:a[1], genre_id:genreId, delta:null, prevProgs:null, slots:{
+    pulse:{ norm:pulseNorm(a[2], g), bpm_resolved:a[2], locked:false },
+    color:{ scale_id:scale.id, tension:a[4]/1000, locked:false },
+    density:{ value:a[5]/1000, locked:false },
+    motion:{ style, amount:a[7]/1000, locked:false },
+    grit:{ value:a[8]/1000, locked:false },
+    voice:{ mode:voice.id, trigger_prob:voice.trigger_prob, wet:voice.wet, locked:false } } };
+  song.delta = deltaFromPrev(song.slots, null);
+  if(parts.length === 4){
+    const d = nums(parts[2], 6), p = nums(parts[3], 6);
+    if(!d || !p || d.some(x=>Math.abs(x) > 1000) || p.some(x=>x < 0 || x > PROGRESSIONS.length)) return null;
+    DELTA_KEYS.forEach((k,i)=>{ song.delta[k] = d[i]/1000; });
+    song.prevProgs = {};
+    SECTION_KEYS.forEach((k,i)=>{ if(p[i]) song.prevProgs[k] = PROGRESSIONS[p[i]-1].id; });
+  }
+  return song;
+}
+
+const ALEA = { newSong, makeSong, encodeSong, decodeSong, mulberry32, GENRES, SCALES, PROGRESSIONS, CARTRIDGE, VOICE_MODES, rollSlots, rerollSlots, deltaFromPrev, infer, buildTimeline, hashStr };
 if(typeof module !== "undefined" && module.exports) module.exports = ALEA;
 if(typeof window !== "undefined") window.ALEA = ALEA;
