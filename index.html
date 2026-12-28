@@ -9,8 +9,9 @@
 <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
-  body{font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;background:#101216;color:#e8eaf0;min-height:100vh}
-  button{font:inherit;cursor:pointer;border:0;border-radius:10px}
+  body{font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;background:#101216;color:#e8eaf0;min-height:100vh;touch-action:manipulation;-webkit-text-size-adjust:100%;text-size-adjust:100%;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  input,pre{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+  button{font:inherit;cursor:pointer;border:0;border-radius:10px;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
   /* ---- title screen (standard v1.1) ---- */
   #titleScreen{padding:calc(env(safe-area-inset-top) + 20px) 20px 32px;max-width:480px;margin:0 auto}
   .logo{text-align:center;padding:28px 0 20px}
@@ -38,12 +39,13 @@
   .row button.ghost{background:#23262e;color:#e8eaf0;border:1px solid #3a3f4d}
   .row button.play{background:#2f855a}
   .row button:disabled{opacity:.45}
+  #btnCompare{font-size:13px;white-space:nowrap}
   .seedrow{display:flex;gap:8px;margin-top:10px}
   #playTrack{height:6px;border-radius:3px;background:#23262e;margin-top:12px;overflow:hidden}
   #playBar{height:100%;width:0;background:#2f855a;border-radius:3px;transition:width .3s}
   #playMsg{min-height:1.6em;margin-top:6px;font-size:13px;line-height:1.6;color:#9aa3b5}
   #statusMsg{min-height:1.6em;margin-top:10px;font-size:13px;line-height:1.6;color:#68d391}
-  .seedrow input{flex:1;min-width:0;background:#1a1d24;border:1px solid #3a3f4d;border-radius:10px;color:#e8eaf0;padding:0 12px;height:44px;font-size:15px}
+  .seedrow input{flex:1;min-width:0;background:#1a1d24;border:1px solid #3a3f4d;border-radius:10px;color:#e8eaf0;padding:0 12px;height:44px;font-size:16px}
   .seedrow button{height:44px;padding:0 16px;background:#23262e;color:#e8eaf0;border:1px solid #3a3f4d;font-weight:700}
   #nowPlaying{background:#1a1d24;border:1px solid #2c303c;border-radius:12px;padding:12px;font-size:13px;line-height:1.7;white-space:pre-wrap;word-break:break-all}
   #voiceLog{font-size:12px;color:#c9a86a;line-height:1.7}
@@ -63,7 +65,7 @@
     <button id="btnNew">はじめから</button>
     <button id="btnContinue" class="secondary" style="display:none">つづきから</button>
   </div>
-  <p class="ver">ALEA prototype v0.2.0</p>
+  <p class="ver">ALEA prototype v0.2.1</p>
 </div>
 
 <div id="mainScreen">
@@ -107,11 +109,11 @@
   <div class="row"><button id="btnBackTitle" class="ghost">タイトルへ戻る</button></div>
 </div>
 
-<script src="alea-core.js?v=0.2.0"></script>
-<script src="alea-bank.js?v=0.2.0"></script>
-<script src="alea-band.js?v=0.2.0"></script>
-<script src="alea-audio.js?v=0.2.0"></script>
-<script src="nono-sfx.js?v=0.2.0"></script>
+<script src="alea-core.js?v=0.2.1"></script>
+<script src="alea-bank.js?v=0.2.1"></script>
+<script src="alea-band.js?v=0.2.1"></script>
+<script src="alea-audio.js?v=0.2.1"></script>
+<script src="nono-sfx.js?v=0.2.1"></script>
 <script>
 "use strict";
 const A = window.ALEA;
@@ -259,7 +261,7 @@ function runSelfTests(){
 }
 
 /* ---------- audio (AudioContext only inside click/touchend) ---------- */
-const VERSION = "0.2.0";
+const VERSION = "0.2.1";
 Object.assign(SFX_FILES, { tap:["click_001.mp3"], lock:["toggle_001.mp3"], roll:["select_001.mp3"], apply:["confirmation_001.mp3"], back:["back_001.mp3"] });
 let actx=null, master=null, player=null, playToken=0;
 function ensureAudio(){
